@@ -22,12 +22,50 @@ impl<T> Global<T> {
     }
 }
 
+const MMIO_REMAPS: usize = 64;
+
+static REMAP: Global<[(u64, u64, u64); MMIO_REMAPS]> = Global::new([(0, 0, 0); MMIO_REMAPS]);
+static REMAP_COUNT: Global<usize> = Global::new(0);
+
+/// How many more regions [`remap_region`] takes.
+pub fn remap_room() -> usize {
+    MMIO_REMAPS - *REMAP_COUNT.get()
+}
+
+/// Note where an OS mapped a runtime region at `SetVirtualAddressMap`: the
+/// runtime services reach it there from then on.
+pub fn remap_region(physical: u64, virtual_start: u64, bytes: u64) {
+    let count = REMAP_COUNT.get();
+    if *count < MMIO_REMAPS {
+        REMAP.get()[*count] = (physical, virtual_start, bytes);
+        *count += 1;
+    }
+}
+
+fn mmio_address(addr: u64) -> u64 {
+    let count = *REMAP_COUNT.get();
+    REMAP.get()[..count]
+        .iter()
+        .find(|(physical, _, bytes)| (*physical..*physical + *bytes).contains(&addr))
+        .map_or(addr, |(physical, virtual_start, _)| virtual_start + (addr - physical))
+}
+
+/// The physical address of memory the runtime services reach at `addr`: what
+/// the VPU is told when it reads a buffer, which it addresses physically.
+pub fn physical_address(addr: u64) -> u64 {
+    let count = *REMAP_COUNT.get();
+    REMAP.get()[..count]
+        .iter()
+        .find(|(_, virtual_start, bytes)| (*virtual_start..*virtual_start + *bytes).contains(&addr))
+        .map_or(addr, |(physical, virtual_start, _)| physical + (addr - virtual_start))
+}
+
 pub fn read32(addr: u64) -> u32 {
-    unsafe { core::ptr::read_volatile(addr as *const u32) }
+    unsafe { core::ptr::read_volatile(mmio_address(addr) as *const u32) }
 }
 
 pub fn write32(addr: u64, value: u32) {
-    unsafe { core::ptr::write_volatile(addr as *mut u32, value) }
+    unsafe { core::ptr::write_volatile(mmio_address(addr) as *mut u32, value) }
 }
 
 /// A field value in hex.
