@@ -22,9 +22,11 @@ use r_efi::efi;
 use crate::util::{counter_us, read32, write32};
 
 /// The word the VPU firmware reads requests from: a sequence number in bits
-/// 31:24, what happened in 23:20 (2: `ExitBootServices`).
+/// 31:24, what happened in 23:20 (1: an image started, 2: `ExitBootServices`).
 const WORD: u64 = 0xfc;
 const EXIT: u32 = 2;
+/// 1: a boot loader or OS has been started, and the screen is its own.
+const LOADER: u32 = 1;
 
 /// The power manager's registers' page, which the OS has to map for
 /// [`runtime_reset_system`].
@@ -160,6 +162,31 @@ pub fn exit_boot_services() {
     write32(GICD_ICPENDR0, 1 << TIMER_INTID);
     route_interrupts_to_el2(false);
     tell_vpu(EXIT);
+}
+
+/// The VPU sets this bit of the word when it has cleared its log from the
+/// screen.
+#[cfg(feature = "hdmi")]
+const LOADER_ACKNOWLEDGED: u32 = 1 << 19;
+/// The VPU looks at the word every 100 ms.
+#[cfg(feature = "hdmi")]
+const LOADER_ACKNOWLEDGE_US: u64 = 500_000;
+
+/// Say to the VPU that an image is about to start: it stops drawing its log
+/// and clears the screen, and the image starts once it has, so what the image
+/// draws first is not cleared.
+pub fn loader_started() {
+    tell_vpu(LOADER);
+    #[cfg(feature = "hdmi")]
+    {
+        let deadline = counter_us() + LOADER_ACKNOWLEDGE_US;
+        while counter_us() < deadline {
+            crate::util::cache_flush(WORD, 4);
+            if read32(WORD) & LOADER_ACKNOWLEDGED != 0 {
+                break;
+            }
+        }
+    }
 }
 
 fn tell_vpu(what: u32) {

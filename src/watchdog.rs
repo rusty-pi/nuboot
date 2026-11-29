@@ -194,6 +194,8 @@ static CARRY_LO: AtomicU32 = AtomicU32::new(0);
 static CARRY_HI: AtomicU32 = AtomicU32::new(0);
 /// The last UEFI request seen.
 static CARRY_SEEN: AtomicU32 = AtomicU32::new(0);
+#[cfg(feature = "hdmi")]
+static LOADER_SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The dog is the ARM's: UEFI reloads it, and the VPU only waits for
 /// `ExitBootServices`.
 static ARM_OWNS: AtomicBool = AtomicBool::new(false);
@@ -249,11 +251,19 @@ pub fn stop_carrying() {
 pub fn carry_poll() {
     if ARM_OWNS.load(Ordering::Relaxed) {
         let (seq, what, _) = crate::arm::watchdog_request();
+        #[cfg(feature = "hdmi")]
+        if seq != LOADER_SEEN.load(Ordering::Relaxed) && what == crate::arm::WATCHDOG_LOADER {
+            LOADER_SEEN.store(seq, Ordering::Relaxed);
+            crate::fb::hand_over();
+            crate::arm::acknowledge_watchdog_request();
+        }
         if seq != CARRY_SEEN.load(Ordering::Relaxed) && what == crate::arm::WATCHDOG_EXIT {
             CARRY_SEEN.store(seq, Ordering::Relaxed);
             ARM_OWNS.store(false, Ordering::Relaxed);
             crate::info!("watchdog", "UEFI started the OS, the boot watchdog is its to take over";
                 span_s = OS_WINDOW_S);
+            #[cfg(feature = "hdmi")]
+            crate::fb::release();
             carry_until(stc::now() + OS_WINDOW_S as u64 * 1_000_000);
             reload_full();
             crate::wdat::open_window(&crate::arm::wdat(), OS_WINDOW_S);

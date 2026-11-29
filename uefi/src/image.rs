@@ -381,6 +381,7 @@ pub fn start(handle: efi::Handle, exit_size: *mut usize, exit_data: *mut *mut u1
     let entry = img.entry;
     let jump: *mut JumpBuffer = &mut img.jump;
     info!("image", "starting image"; path = Text(&img.full_path));
+    crate::watchdog::loader_started();
     let status = unsafe { image_call(entry, handle, crate::tables::system_table(), jump) };
     let Some(img) = find(handle) else { return status };
     img.running = false;
