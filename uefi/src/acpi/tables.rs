@@ -73,6 +73,9 @@ const WDAT_MAX_S: u32 = 3600;
 
 const RNG: u32 = 0xfe10_4000;
 const RNG_SIZE: u32 = 0x28;
+const MAILBOX: u32 = 0xfe00_b880;
+const MAILBOX_SIZE: u32 = 0x24;
+const MAILBOX_GSIV: u32 = 65;
 
 /// The temperature channel of the AVS monitor, where Linux's `bcm2711_thermal`
 /// reads it: the sample in the low ten bits, and two bits that say it is
@@ -512,6 +515,17 @@ fn random_number_generator() -> Bytes {
     ])
 }
 
+/// The VideoCore mailbox, which Windows looks up in ACPI by its `BCM2849` id.
+fn mailbox() -> Bytes {
+    aml::device("RPIQ", &[
+        aml::name("_HID", &aml::string("BCM2849")),
+        aml::name("_CID", &aml::string("BCM2849")),
+        aml::name("_UID", &aml::integer(0)),
+        aml::name("_CCA", &aml::integer(0)),
+        aml::name("_CRS", &aml::resources(&[aml::memory32(MAILBOX, MAILBOX_SIZE), aml::interrupts(&[MAILBOX_GSIV], true)])),
+    ])
+}
+
 /// The SD host: the regulator that would switch the card to 1.8 V is behind
 /// the VPU, so the card stays at 3.3 V, and a slot has no card-detect line
 /// to wait for.
@@ -547,6 +561,23 @@ fn ethernet(address: Option<[u8; 6]>) -> Bytes {
 /// The USB controller as a platform xHCI device, in a container that says
 /// what memory it reaches. The OS's generic xHCI driver takes it; UEFI has
 /// brought the PCIe link up and put its registers in the root complex's window.
+const XHCI_DSM_UUID: &str = "ce2ee385-00e6-48cb-9f05-2edb927c4899";
+
+/// What Windows' xHCI driver asks of the controller's `_DSM`: function 6, how
+/// the registers are accessed, answered 1 for 32 bits at a time. The VL805
+/// does not take the 64-bit accesses the driver makes otherwise.
+fn xhci_dsm() -> Bytes {
+    let is_xhci_uuid = aml::equal(&aml::arg0(), &aml::uuid(XHCI_DSM_UUID));
+    let function = |n: u64| aml::equal(&aml::arg2(), &aml::integer(n));
+    aml::method("_DSM", 4, true, &[
+        aml::when(&is_xhci_uuid, &[
+            aml::when(&function(0), &[aml::ret(&aml::buffer(&[0x41]))]),
+            aml::when(&function(6), &[aml::ret(&aml::integer(1))]),
+        ]),
+        aml::ret(&aml::buffer(&[0x00])),
+    ])
+}
+
 fn usb(registers: u64) -> Bytes {
     use aml::Role::{Consumed, Produced};
     aml::device("SCB0", &[
@@ -563,13 +594,14 @@ fn usb(registers: u64) -> Bytes {
                 aml::qword_memory(Consumed, registers, XHCI_SIZE),
                 aml::interrupts(&[XHCI_GSIV], false),
             ])),
+            xhci_dsm(),
         ]),
     ])
 }
 
 fn dsdt(machine: &Machine) -> Vec<u8> {
     let mut devices: Vec<Bytes> = (0..machine.cores).map(processor).collect();
-    devices.extend([console(), random_number_generator(), sd_host(), ethernet(machine.ethernet)]);
+    devices.extend([console(), mailbox(), random_number_generator(), sd_host(), ethernet(machine.ethernet)]);
     if let Some(crb) = machine.tpm {
         devices.push(tpm(crb));
     }

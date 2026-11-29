@@ -96,7 +96,8 @@ The DSDT has a device for each of:
 | the temperature sensor | a thermal zone, `_TMP` reading the sensor's register and `_CRT` giving 85 °C, the SoC's rating, since nothing here slows the cores down before then | the kernel's ACPI thermal driver (`acpitz`); the VPU starts the sensor's clock, which the zone and the device tree's thermal driver both need |
 | the SD host | `BRCME88C` | `sdhci-iproc`, with the card at 3.3 V and no DMA: a sequential read of 64 MiB takes about 3.4 s (19 MB/s) on a Raspberry Pi 4B d03115, where stock Raspberry Pi OS reads the same card at 44 MB/s |
 | the network interface | `BCM6E4E` | `genet`, with the address the device tree gives it |
-| the USB controller | `PNP0D10`, in a container device (`ACPI0004`) that says what it reaches | the kernel's generic xHCI driver (`xhci-plat-hcd`) |
+| the USB controller | `PNP0D10`, in a container device (`ACPI0004`) that says what it reaches | the kernel's generic xHCI driver (`xhci-plat-hcd`) | and, for Windows' xHCI driver, a `_DSM` that answers function 6 (register access width) with 32 bits, which the VL805 needs |
+| the VideoCore mailbox | `BCM2849` | nothing in Linux; the property mailbox driver of Windows (`RPIQ`) |
 
 The secondary cores wait in the armstub on the spin table the device tree names
 and on a mailbox for each core, the ACPI parking protocol's: the OS writes the
