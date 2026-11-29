@@ -19,7 +19,19 @@ const IMAGE_TREE_WORD: usize = 0xf8;
 /// 31:24, so the same request twice is two requests, and what happened in 23:20
 /// (2: `ExitBootServices`).
 const IMAGE_WATCHDOG_WORD: u32 = 0xfc;
+pub const WATCHDOG_LOADER: u32 = 1;
 pub const WATCHDOG_EXIT: u32 = 2;
+/// Bit 19 of the word, which the VPU sets once it has done what a
+/// [`WATCHDOG_LOADER`] request asks, so the UEFI firmware starts the image after.
+#[cfg(feature = "hdmi")]
+const WATCHDOG_ACKNOWLEDGED: u32 = 1 << 19;
+
+/// Tell the UEFI firmware that the request in the word is done.
+#[cfg(feature = "hdmi")]
+pub fn acknowledge_watchdog_request() {
+    let word = 0xc000_0000 | IMAGE_WATCHDOG_WORD;
+    mmio::write(word, mmio::read(word) | WATCHDOG_ACKNOWLEDGED);
+}
 
 /// The UEFI firmware's last watchdog request: (sequence, what, seconds), all
 /// zero until it makes one.
@@ -63,15 +75,15 @@ pub fn crb() -> tpm_crb::Window {
 /// firmware tells the OS about it in the tables.
 pub const WDAT_BASE: u32 = CRB_BASE - wdat::SIZE;
 #[cfg(feature = "hdmi")]
-const FRAMEBUFFER_NODE: &[u8] = b"framebuffer@3e800000";
+const FRAMEBUFFER_NODE: &[u8] = b"framebuffer@3e300000";
 #[cfg(feature = "hdmi")]
-const _: () = assert!(crate::hdmi::BASE == 0x3e80_0000);
+const _: () = assert!(crate::hdmi::BASE == 0x3e30_0000 && crate::hdmi::BASE + crate::hdmi::MAX_SIZE <= WDAT_BASE);
 
 #[cfg(feature = "hdmi")]
 fn framebuffer_reg() -> [u8; 12] {
     let mut reg = [0u8; 12];
     reg[4..8].copy_from_slice(&crate::hdmi::BASE.to_be_bytes());
-    reg[8..12].copy_from_slice(&crate::hdmi::SIZE.to_be_bytes());
+    reg[8..12].copy_from_slice(&crate::hdmi::size().next_multiple_of(0x1000).to_be_bytes());
     reg
 }
 
