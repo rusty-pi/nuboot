@@ -117,6 +117,9 @@ fn memory_map(tree: &fdt::Fdt, tree_addr: u64) {
     tree.walk(|path, name, value| match (path, name) {
         ([_, b"reserved-memory"], b"#address-cells") => rac = fdt::cells(value),
         ([_, b"reserved-memory"], b"#size-cells") => rsc = fdt::cells(value),
+        ([_, b"reserved-memory", name], b"reg") if name.starts_with(b"framebuffer") => {
+            fdt::reg(value, rac, rsc, |base, size| mem::map().mark_display(base, base + size))
+        }
         ([_, b"reserved-memory", _], b"reg") => fdt::reg(value, rac, rsc, reserve),
         _ => {}
     });
@@ -209,7 +212,7 @@ extern "C" fn pi4_main(tree_addr: u64) -> ! {
     tables::install_table(tables::DTB_GUID, tree_addr as *mut c_void);
     rng::install();
     #[cfg(feature = "hdmi")]
-    gop::install();
+    gop::install(console);
     tcg2::init();
     esrt::init();
     sd::init();

@@ -24,6 +24,10 @@ struct Desc {
     start: u64,
     pages: u64,
     ty: u32,
+    /// A region the display reads from memory, which an OS must map
+    /// write-combining or uncached, not write-back: what it caches, the
+    /// scan-out does not see.
+    wc: bool,
 }
 
 impl Desc {
@@ -41,7 +45,7 @@ pub struct Map {
 }
 
 static MAP: Global<Map> =
-    Global::new(Map { d: [Desc { start: 0, pages: 0, ty: 0 }; MAX_DESCRIPTORS], n: 0, key: 1 });
+    Global::new(Map { d: [Desc { start: 0, pages: 0, ty: 0, wc: false }; MAX_DESCRIPTORS], n: 0, key: 1 });
 
 pub fn map() -> &'static mut Map {
     MAP.get()
@@ -56,13 +60,17 @@ impl Map {
     /// already holds changes; with `add`, the range is added where the map has
     /// nothing.
     fn set(&mut self, start: u64, end: u64, ty: u32, add: bool) {
-        let mut out = [Desc { start: 0, pages: 0, ty: 0 }; MAX_DESCRIPTORS];
+        self.set_with(start, end, ty, add, false);
+    }
+
+    fn set_with(&mut self, start: u64, end: u64, ty: u32, add: bool, wc: bool) {
+        let mut out = [Desc { start: 0, pages: 0, ty: 0, wc: false }; MAX_DESCRIPTORS];
         let mut m = 0;
         let push = |d: Desc, out: &mut [Desc; MAX_DESCRIPTORS], m: &mut usize| {
             if d.pages == 0 {
                 return;
             }
-            if *m > 0 && out[*m - 1].ty == d.ty && out[*m - 1].end() == d.start {
+            if *m > 0 && out[*m - 1].ty == d.ty && out[*m - 1].wc == d.wc && out[*m - 1].end() == d.start {
                 out[*m - 1].pages += d.pages;
             } else if *m < MAX_DESCRIPTORS {
                 out[*m] = d;
@@ -74,28 +82,28 @@ impl Map {
             let d = self.d[i];
             if d.end() <= start || d.start >= end {
                 if add && d.start >= end && cursor < end {
-                    push(Desc { start: cursor, pages: (end - cursor) / PAGE, ty }, &mut out, &mut m);
+                    push(Desc { start: cursor, pages: (end - cursor) / PAGE, ty, wc }, &mut out, &mut m);
                     cursor = end;
                 }
                 push(d, &mut out, &mut m);
                 continue;
             }
             if add && cursor < d.start {
-                push(Desc { start: cursor, pages: (d.start - cursor) / PAGE, ty }, &mut out, &mut m);
+                push(Desc { start: cursor, pages: (d.start - cursor) / PAGE, ty, wc }, &mut out, &mut m);
             }
             if d.start < start {
-                push(Desc { start: d.start, pages: (start - d.start) / PAGE, ty: d.ty }, &mut out, &mut m);
+                push(Desc { start: d.start, pages: (start - d.start) / PAGE, ty: d.ty, wc: d.wc }, &mut out, &mut m);
             }
             let s = d.start.max(start);
             let e = d.end().min(end);
-            push(Desc { start: s, pages: (e - s) / PAGE, ty }, &mut out, &mut m);
+            push(Desc { start: s, pages: (e - s) / PAGE, ty, wc }, &mut out, &mut m);
             cursor = e;
             if d.end() > end {
-                push(Desc { start: end, pages: (d.end() - end) / PAGE, ty: d.ty }, &mut out, &mut m);
+                push(Desc { start: end, pages: (d.end() - end) / PAGE, ty: d.ty, wc: d.wc }, &mut out, &mut m);
             }
         }
         if add && cursor < end {
-            push(Desc { start: cursor, pages: (end - cursor) / PAGE, ty }, &mut out, &mut m);
+            push(Desc { start: cursor, pages: (end - cursor) / PAGE, ty, wc }, &mut out, &mut m);
         }
         self.d = out;
         self.n = m;
@@ -108,6 +116,15 @@ impl Map {
         let end = end & !(PAGE - 1);
         if end > start {
             self.set(start, end, efi::CONVENTIONAL_MEMORY, true);
+        }
+    }
+
+    /// Mark `[start, end)` as reserved memory the display scans out of.
+    pub fn mark_display(&mut self, start: u64, end: u64) {
+        let start = start & !(PAGE - 1);
+        let end = end.next_multiple_of(PAGE);
+        if end > start {
+            self.set_with(start, end, efi::RESERVED_MEMORY_TYPE, false, true);
         }
     }
 
@@ -203,6 +220,8 @@ impl Map {
             let runtime = matches!(d.ty, efi::RUNTIME_SERVICES_CODE | efi::RUNTIME_SERVICES_DATA);
             let attribute = if d.ty == efi::MEMORY_MAPPED_IO {
                 efi::MEMORY_UC | efi::MEMORY_RUNTIME
+            } else if d.wc {
+                efi::MEMORY_UC | efi::MEMORY_WC
             } else {
                 efi::MEMORY_UC
                     | efi::MEMORY_WC

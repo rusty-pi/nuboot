@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `0x0000_0000..0x0020_0000` | normal, write-back |
 //! | `0x0020_0000..0x0040_0000` | normal, non-cacheable: [`crate::dma`]'s arena |
-//! | `0x0040_0000..0xFC00_0000` | normal, write-back (low RAM) |
+//! | `0x0040_0000..0xFC00_0000` | normal, write-back (low RAM); in the `hdmi` build `0x3E20_0000..0x3EC0_0000` is non-cacheable, the framebuffer, which the display reads past the caches |
 //! | `0xFC00_0000..0x1_0000_0000` | device (the peripheral window) |
 //! | `0x1_0000_0000..0x2_0000_0000` | normal (RAM above 4 GiB on 4/8 GiB boards) |
 //! | `0x2_0000_0000..` | device (PCIe outbound windows) |
@@ -17,6 +17,13 @@
 //! or in an EFI application, and report it before stopping.
 
 use core::arch::global_asm;
+
+/// The first and last 2 MiB block of the framebuffer, as the high half of its
+/// address: both zero where there is none, which leaves every block write-back.
+#[cfg(feature = "hdmi")]
+const FRAMEBUFFER_HIGH: (u32, u32) = (0x3e20, 0x3ec0);
+#[cfg(not(feature = "hdmi"))]
+const FRAMEBUFFER_HIGH: (u32, u32) = (0, 0);
 
 global_asm!(
     r#"
@@ -62,16 +69,22 @@ _start:
     mov x6, #0x200000           // 2 MiB
     mov x9, #0x40000000         // 1 GiB
 
-    // L1[0] -> the low L2: normal 2 MiB blocks, the second non-cacheable.
+    // L1[0] -> the low L2: normal 2 MiB blocks, the second and the framebuffer's non-cacheable.
     orr x1, x12, #3
     str x1, [x11]
     mov x5, xzr
     mov x7, x12
     mov x3, #512
+    movz x8, #{framebuffer_start}, lsl #16   // the framebuffer's blocks start here
+    movz x14, #{framebuffer_end}, lsl #16  // and end at the VPU's memory
 2:  mov x4, #0x705
     cmp x5, x6
-    b.ne 3f
-    mov x4, #0x709
+    b.eq 20f
+    cmp x5, x8
+    b.lo 3f
+    cmp x5, x14
+    b.hs 3f
+20: mov x4, #0x709
 3:  orr x4, x4, x5
     str x4, [x7], #8
     add x5, x5, x6
@@ -248,7 +261,9 @@ exception_vectors:
     vector 13
     vector 14
     vector 15
-"#
+"#,
+    framebuffer_start = const FRAMEBUFFER_HIGH.0,
+    framebuffer_end = const FRAMEBUFFER_HIGH.1,
 );
 
 /// Every exception at EL2 but the timer interrupt ([`crate::watchdog`]) is a
