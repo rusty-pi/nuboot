@@ -13,9 +13,10 @@ board's device tree, and starts the ARM in them:
    memory starts, and all the memory above 1 GiB.
 2. `pi4-uefi.bin` (`uefi/stub/`) starts with an armstub: each core sets up
    the local timer, the generic timer, the GIC and EL3's controls, and drops
-   to non-secure EL2. The secondary cores wait on the spin table at `0xd8`
-   that the device tree names, and on the mailboxes at `0x800` that the ACPI
-   tables name.
+   to non-secure EL2. EL3 stays as the PSCI 1.0 implementation the ACPI tables
+   name (`CPU_ON`, `CPU_OFF`, `AFFINITY_INFO`, `SYSTEM_OFF` and `SYSTEM_RESET`).
+   The secondary cores wait on the spin table at `0xd8` that the device tree
+   names, and on `CPU_ON`.
 3. The primary core decompresses the payload, coded with xz's ARM64 filter
    and LZMA, to `0x100_0000` and enters it with `x0` holding the device tree.
 4. The payload sets up an identity map, builds the memory map from the
@@ -75,10 +76,11 @@ them the OS finds the TPM on the VPU through its own driver, with no module
 
 | table | holds |
 |---|---|
-| FADT | Hardware-reduced ACPI 6.3, with no PSCI: the cores start through the parking protocol |
+| FADT | Hardware-reduced ACPI 6.3, PSCI compliant over SMC: the cores start through `CPU_ON` |
 | MADT | The four cores, each with the interrupt of its performance monitor (`perf` works), and the GIC-400 |
 | GTDT | The generic timers |
 | SPCR | The PL011 on GPIO 14 and 15 as the console, at 115200 baud |
+| DBG2 | The PL011 as the debug port, for the kernel debugger an OS starts on it |
 | PPTT | Each core's caches (48 KiB for instructions, 32 KiB for data) and the 1 MiB they share |
 | IORT | How much memory the USB controller reaches: the lower 2 GiB |
 | WDAT | The watchdog: four words of a reserved page of memory below the TPM's, which the VPU serves, so the generic `wdat_wdt` driver arms, pings and stops the board's dog ([boot.md](boot.md#boot-watchdog)) |
@@ -99,9 +101,9 @@ The DSDT has a device for each of:
 | the USB controller | `PNP0D10`, in a container device (`ACPI0004`) that says what it reaches | the kernel's generic xHCI driver (`xhci-plat-hcd`) |
 
 The secondary cores wait in the armstub on the spin table the device tree names
-and on a mailbox for each core, the ACPI parking protocol's: the OS writes the
-core's number and an entry point there and sends software interrupt 0, which
-wakes the core, and the core takes the entry point.
+and on PSCI's `CPU_ON`, which the OS calls with an SMC: the core takes the entry
+point and the context the call gave it. The MADT does not name the ACPI parking
+protocol's mailboxes, as Windows clears the mailbox page of a core that has one.
 
 The USB controller, the VL805 behind the PCIe root complex, is a platform
 xHCI device: UEFI has brought the link up, given the controller its firmware
