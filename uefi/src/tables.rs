@@ -807,20 +807,31 @@ extern "efiapi" fn set_virtual_address_map(size: usize, desc_size: usize, _versi
         return efi::Status::UNSUPPORTED;
     }
     let stub = *RT_CODE.get();
-    let descriptor = |i: usize| unsafe { &*((map as *const u8).add(i * desc_size) as *const efi::MemoryDescriptor) };
-    let runtime = || (0..size / desc_size).map(descriptor).filter(|d| d.attribute & efi::MEMORY_RUNTIME != 0);
-    if runtime().all(|d| d.virtual_start == d.physical_start) {
+    let count = size / desc_size;
+    let (mut in_place, mut stub_at, mut regions) = (true, None, 0usize);
+    for i in 0..count {
+        let d = unsafe { &*((map as *const u8).add(i * desc_size) as *const efi::MemoryDescriptor) };
+        if d.attribute & efi::MEMORY_RUNTIME == 0 {
+            continue;
+        }
+        regions += 1;
+        in_place &= d.virtual_start == d.physical_start;
+        if (d.physical_start..d.physical_start + d.number_of_pages * mem::PAGE).contains(&stub) {
+            stub_at = Some(d.virtual_start + (stub - d.physical_start));
+        }
+    }
+    if in_place {
         return efi::Status::UNSUPPORTED;
     }
-    let stub_at = runtime()
-        .find(|d| (d.physical_start..d.physical_start + d.number_of_pages * mem::PAGE).contains(&stub))
-        .map(|d| d.virtual_start + (stub - d.physical_start));
     let Some(stub_at) = stub_at else { return efi::Status::NOT_FOUND };
-    if runtime().count() > crate::util::remap_room() {
+    if regions > crate::util::remap_room() {
         return efi::Status::OUT_OF_RESOURCES;
     }
-    for d in runtime() {
-        crate::util::remap_region(d.physical_start, d.virtual_start, d.number_of_pages * mem::PAGE);
+    for i in 0..count {
+        let d = unsafe { &*((map as *const u8).add(i * desc_size) as *const efi::MemoryDescriptor) };
+        if d.attribute & efi::MEMORY_RUNTIME != 0 {
+            crate::util::remap_region(d.physical_start, d.virtual_start, d.number_of_pages * mem::PAGE);
+        }
     }
     let rt = &mut rt_data().rt;
     unsafe {
