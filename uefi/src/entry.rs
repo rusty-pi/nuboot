@@ -9,9 +9,13 @@
 //! | `0x0000_0000..0x0020_0000` | normal, write-back |
 //! | `0x0020_0000..0x0040_0000` | normal, non-cacheable: [`crate::dma`]'s arena |
 //! | `0x0040_0000..0xFC00_0000` | normal, write-back (low RAM); in the `hdmi` build `0x3E20_0000..0x3EC0_0000` is non-cacheable, the framebuffer, which the display reads past the caches |
-//! | `0xFC00_0000..0x1_0000_0000` | device (the peripheral window) |
+//! | `0xFC00_0000..0x1_0000_0000` | device, execute-never (the peripheral window) |
 //! | `0x1_0000_0000..0x2_0000_0000` | normal (RAM above 4 GiB on 4/8 GiB boards) |
-//! | `0x2_0000_0000..` | device (PCIe outbound windows) |
+//! | `0x2_0000_0000..` | device, execute-never (PCIe outbound windows) |
+//!
+//! Device memory is execute-never so that the core never fetches from it,
+//! speculatively either: a read of a register block that is not clocked, or
+//! of an address nothing answers at, stalls the core for good.
 //!
 //! The exception vectors catch whatever goes wrong at EL2, in this firmware
 //! or in an EFI application, and report it before stopping.
@@ -114,6 +118,7 @@ _start:
     b.ne 4b
     mov x3, #32
 5:  mov x4, #0x641
+    orr x4, x4, #(1 << 54)
     orr x4, x4, x5
     str x4, [x7], #8
     add x5, x5, x6
@@ -131,6 +136,7 @@ _start:
     b.ne 6b
     mov x3, #504
 7:  mov x4, #0x641
+    orr x4, x4, #(1 << 54)
     orr x4, x4, x5
     str x4, [x2], #8
     add x5, x5, x9
