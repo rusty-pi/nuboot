@@ -59,6 +59,7 @@ decompress:
     orr x1, x1, #0x80000000
     str x1, [x11, #16]
     mov x1, #0x641
+    orr x1, x1, #(1 << 54)      // execute-never: nothing is fetched from a device
     orr x1, x1, #0xC0000000
     str x1, [x11, #24]
 
